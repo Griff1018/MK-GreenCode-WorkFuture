@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Commute Board mark: ink ring, one Klein-blue quarter disc, a dot and one leading line (108dp adaptive icon). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#1F3BD9" android:pathData="M54,54 L32,54 A22,22 0 0,1 54,32 Z"/>
+    <path android:strokeColor="#111111" android:strokeWidth="2.5" android:fillColor="#00000000"
+        android:pathData="M76,54 A22,22 0 1,1 32,54 A22,22 0 1,1 76,54 Z"/>
+    <path android:fillColor="#111111" android:pathData="M73.4,36.7 A3.7,3.7 0 1,1 66,36.7 A3.7,3.7 0 1,1 73.4,36.7 Z"/>
+    <path android:strokeColor="#111111" android:strokeWidth="1.6" android:pathData="M30.4,74.4 L77.6,46.1"/>
+</vector>

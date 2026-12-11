@@ -1,0 +1,665 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MY Transit &amp; Weather</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --text:#1b1f24; --muted:#5d6670; --line:#dde1e6;
+  --accent:#0b6bcb; --accent-soft:#e3effb; --ok:#1a7f37; --warn:#b35900; --bad:#c62828;
+  --chip:#eef1f4; --shadow:0 1px 2px rgba(0,0,0,.06);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    --bg:#111418; --panel:#1a1e24; --text:#e6e9ed; --muted:#9aa4ae; --line:#2c323a;
+    --accent:#5aa9f5; --accent-soft:#1d3247; --ok:#4cc26b; --warn:#f0a03c; --bad:#ff6b6b;
+    --chip:#232930; --shadow:none;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#111418; --panel:#1a1e24; --text:#e6e9ed; --muted:#9aa4ae; --line:#2c323a;
+  --accent:#5aa9f5; --accent-soft:#1d3247; --ok:#4cc26b; --warn:#f0a03c; --bad:#ff6b6b;
+  --chip:#232930; --shadow:none;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{font-size:17px;margin:0}
+h2{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted)}
+.budget{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted)}
+.dots{display:flex;gap:4px}
+.dot{width:12px;height:12px;border-radius:50%;background:var(--ok)}
+.dot.used{background:var(--line)}
+main{display:grid;grid-template-columns:340px 1fr 340px;gap:12px;padding:12px 16px;height:calc(100vh - 57px)}
+@media (max-width:1100px){main{grid-template-columns:1fr;height:auto}#map{height:420px}}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;box-shadow:var(--shadow);overflow:auto;min-height:0}
+.col{display:flex;flex-direction:column;gap:12px;min-height:0;overflow:auto}
+.col > .panel{flex:none;overflow:visible}
+#warnings{max-height:260px;overflow:auto}
+#map{border-radius:8px;border:1px solid var(--line);min-height:300px}
+.mapwrap{display:flex;flex-direction:column;gap:12px;min-height:0}
+.mapwrap #map{flex:1}
+label{font-size:12px;color:var(--muted);display:block;margin:6px 0 3px}
+select,input[type=text]{width:100%;padding:7px 8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit}
+button{padding:7px 10px;border:1px solid var(--accent);background:var(--accent);color:#fff;border-radius:6px;font:inherit;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.list{margin-top:8px;border-top:1px solid var(--line);max-height:320px;overflow:auto}
+.item{padding:6px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.item:hover,.item.sel{background:var(--accent-soft)}
+.item b{display:inline-block;min-width:54px}
+.small{font-size:12px;color:var(--muted)}
+.chip{display:inline-block;padding:1px 7px;border-radius:10px;background:var(--chip);font-size:11px;color:var(--muted)}
+.day{display:grid;grid-template-columns:78px 1fr auto;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);align-items:start}
+.temp{font-variant-numeric:tabular-nums;white-space:nowrap}
+.warnbox{border-left:3px solid var(--warn);padding:6px 8px;margin:6px 0;background:var(--chip);border-radius:4px}
+#log{font:11px/1.4 ui-monospace,Consolas,monospace;max-height:160px;overflow:auto}
+#log div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.s-ok{color:var(--ok)} .s-bad{color:var(--bad)} .s-cache{color:var(--accent)} .s-wait{color:var(--warn)}
+.status{font-size:12px;color:var(--muted);margin-top:6px;min-height:1em}
+</style>
+</head>
+<body>
+<header>
+  <h1>Malaysia Transit &amp; Weather — API prototype</h1>
+  <div class="budget" title="api.data.gov.my allows 4 requests per minute per API. This meter tracks calls made from this browser over the last 60 seconds.">
+    <span>API budget (4/min)</span><div class="dots" id="dots"></div><span id="budgetTxt"></span>
+  </div>
+</header>
+
+<main>
+  <!-- Transit -->
+  <section class="col">
+    <div class="panel">
+      <h2>Transit (GTFS)</h2>
+      <label for="agency">Operator / feed</label>
+      <select id="agency"></select>
+      <div class="row">
+        <button id="loadStatic">Load routes</button>
+        <span class="small" id="staticInfo"></span>
+      </div>
+      <label for="routeFilter">Filter routes</label>
+      <input type="text" id="routeFilter" placeholder="e.g. T30, Ipoh, Kajang">
+      <div class="list" id="routes"></div>
+      <div class="status" id="transitStatus"></div>
+    </div>
+    <div class="panel">
+      <h2>Live vehicles</h2>
+      <div class="row" style="margin-top:0">
+        <button id="loadRt">Fetch positions</button>
+        <label style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" id="rtOnlyRoute"> selected route only</label>
+      </div>
+      <div class="row">
+        <label style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" id="rtAuto"> auto-refresh every</label>
+        <select id="rtEvery" style="width:auto"><option value="60">60 s</option><option value="90">90 s</option><option value="120">2 min</option></select>
+      </div>
+      <div class="status" id="rtStatus"></div>
+    </div>
+  </section>
+
+  <!-- Map + stops -->
+  <section class="mapwrap">
+    <div id="map"></div>
+    <div class="panel" style="max-height:220px">
+      <h2 id="stopsTitle">Stops</h2>
+      <div id="stops" class="small">Pick a route to see its stops.</div>
+    </div>
+  </section>
+
+  <!-- Weather -->
+  <section class="col">
+    <div class="panel">
+      <h2>Weather (MET Malaysia)</h2>
+      <label for="wxSearch">Location</label>
+      <input type="text" id="wxSearch" list="wxList" placeholder="Type a town, district or state">
+      <datalist id="wxList"></datalist>
+      <div class="row">
+        <button id="loadWx">Load forecast</button>
+        <label style="display:flex;gap:4px;align-items:center;margin:0"><input type="checkbox" id="wxEn" checked> English</label>
+      </div>
+      <div id="forecast" style="margin-top:8px"></div>
+      <div class="status" id="wxStatus"></div>
+    </div>
+    <div class="panel">
+      <h2>Active warnings</h2>
+      <button id="loadWarn" class="ghost">Check warnings</button>
+      <div id="warnings" style="margin-top:6px"></div>
+    </div>
+    <div class="panel">
+      <h2>Request log</h2>
+      <div id="log"></div>
+      <div class="row"><button class="ghost" id="clearCache">Clear cache</button></div>
+    </div>
+  </section>
+</main>
+
+<script>
+/* =====================================================================
+   Config
+   ===================================================================== */
+const API = 'https://api.data.gov.my';
+const LIMIT_PER_MIN = 4;           // documented: 4 req/min for every API group
+const WINDOW_MS = 60_000;
+const TTL = {                       // cache lifetimes
+  forecast: 60 * 60_000,            // forecast updates daily -> 1 h is plenty
+  warnings: 10 * 60_000,
+  gtfsStatic: 24 * 60 * 60_000,     // docs recommend a daily refresh
+  vehicles: 30_000                  // feed updates every 30 s
+};
+const AGENCIES = [
+  {id:'rapid-rail-kl',  name:'Rapid Rail KL (LRT/MRT/Monorail)', stat:'prasarana/?category=rapid-rail-kl', rt:null, wx:'Kuala Lumpur', center:[3.14,101.69]},
+  {id:'rapid-bus-kl',   name:'Rapid Bus KL', stat:'prasarana/?category=rapid-bus-kl', rt:'prasarana/?category=rapid-bus-kl', wx:'Kuala Lumpur', center:[3.14,101.69]},
+  {id:'rapid-bus-mrtfeeder', name:'Rapid Bus MRT Feeder', stat:'prasarana/?category=rapid-bus-mrtfeeder', rt:'prasarana/?category=rapid-bus-mrtfeeder', wx:'Kuala Lumpur', center:[3.14,101.69]},
+  {id:'rapid-bus-penang', name:'Rapid Penang', stat:'prasarana/?category=rapid-bus-penang', rt:'prasarana/?category=rapid-bus-penang', wx:'Pulau Pinang', center:[5.40,100.33]},
+  {id:'ktmb',           name:'KTMB (rail)', stat:'ktmb/', rt:'ktmb/', wx:'Kuala Lumpur', center:[3.6,101.7]},
+  {id:'mybas-ipoh',     name:'BAS.MY Ipoh', stat:'mybas-ipoh/', rt:'mybas-ipoh/', wx:'Ipoh', center:[4.60,101.08]},
+  {id:'mybas-johor',    name:'BAS.MY Johor Bahru', stat:'mybas-johor/', rt:'mybas-johor/', wx:'Johor Bahru', center:[1.49,103.74]},
+  {id:'mybas-melaka',   name:'BAS.MY Melaka', stat:'mybas-melaka/', rt:'mybas-melaka/', wx:'Melaka', center:[2.20,102.25]},
+  {id:'mybas-kuching',  name:'BAS.MY Kuching', stat:'mybas-kuching/', rt:'mybas-kuching/', wx:'Kuching', center:[1.55,110.35]},
+  {id:'mybas-kota-bharu', name:'BAS.MY Kota Bharu', stat:'mybas-kota-bharu/', rt:'mybas-kota-bharu/', wx:'Kota Bharu', center:[6.12,102.24]},
+  {id:'mybas-kuala-terengganu', name:'BAS.MY Kuala Terengganu', stat:'mybas-kuala-terengganu/', rt:'mybas-kuala-terengganu/', wx:'Kuala Terengganu', center:[5.33,103.14]},
+  {id:'mybas-alor-setar', name:'BAS.MY Alor Setar', stat:'mybas-alor-setar/', rt:'mybas-alor-setar/', wx:'Alor Setar', center:[6.12,100.37]},
+  {id:'mybas-kangar',   name:'BAS.MY Kangar', stat:'mybas-kangar/', rt:'mybas-kangar/', wx:'Kangar', center:[6.44,100.20]},
+  {id:'mybas-seremban-a', name:'BAS.MY Seremban A', stat:'mybas-seremban-a/', rt:'mybas-seremban-a/', wx:'Seremban', center:[2.72,101.94]},
+  {id:'mybas-seremban-b', name:'BAS.MY Seremban B', stat:'mybas-seremban-b/', rt:'mybas-seremban-b/', wx:'Seremban', center:[2.72,101.94]},
+];
+
+/* =====================================================================
+   Small helpers
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function lsGet(k){ try{ return JSON.parse(localStorage.getItem(k)); }catch{ return null; } }
+function lsSet(k,v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch{} }
+
+function log(msg, cls=''){
+  const d = document.createElement('div');
+  d.className = cls;
+  d.textContent = new Date().toLocaleTimeString() + '  ' + msg;
+  d.title = d.textContent;
+  $('log').prepend(d);
+}
+
+/* =====================================================================
+   Rate limiter — every call to api.data.gov.my goes through here.
+   Sliding 60 s window, shared across reloads/tabs via localStorage,
+   serialised queue, honours 429 with a cool-down.
+   ===================================================================== */
+const RL_KEY = 'mytw.calls';
+let queue = Promise.resolve();
+let coolDownUntil = 0;
+
+function recentCalls(){
+  const now = Date.now();
+  const arr = (lsGet(RL_KEY) || []).filter(t => now - t < WINDOW_MS);
+  lsSet(RL_KEY, arr);
+  return arr;
+}
+function renderBudget(){
+  const used = recentCalls().length;
+  const dots = $('dots'); dots.innerHTML = '';
+  for (let i = 0; i < LIMIT_PER_MIN; i++){
+    const s = document.createElement('span');
+    s.className = 'dot' + (i < used ? ' used' : '');
+    dots.appendChild(s);
+  }
+  const cd = coolDownUntil - Date.now();
+  $('budgetTxt').textContent = cd > 0 ? `cool-down ${Math.ceil(cd/1000)} s` : `${LIMIT_PER_MIN - used} left`;
+}
+setInterval(renderBudget, 1000);
+
+function apiFetch(path, {label, onWait} = {}){
+  // Chain onto the queue so requests never race for the same slot.
+  const job = queue.then(async () => {
+    for (let attempt = 0; attempt < 2; attempt++){
+      // wait for budget
+      let logged = false;
+      while (true){
+        const now = Date.now();
+        if (coolDownUntil > now){ onWait?.(Math.ceil((coolDownUntil-now)/1000)); await sleep(1000); continue; }
+        const calls = recentCalls();
+        if (calls.length < LIMIT_PER_MIN) break;
+        const waitMs = calls[0] + WINDOW_MS - now + 250;
+        onWait?.(Math.ceil(waitMs/1000));
+        if (!logged){ log(`queued ${label} — waiting ${Math.ceil(waitMs/1000)} s for budget`, 's-wait'); logged = true; }
+        await sleep(Math.min(waitMs, 1000));
+      }
+      const calls = recentCalls(); calls.push(Date.now()); lsSet(RL_KEY, calls); renderBudget();
+      const res = await fetch(API + path);
+      if (res.status === 429){
+        const ra = parseInt(res.headers.get('Retry-After') || '60', 10);
+        coolDownUntil = Date.now() + (isNaN(ra) ? 60 : ra) * 1000;
+        log(`429 Too Many Requests on ${label} — cooling down ${ra} s`, 's-bad');
+        continue;
+      }
+      if (!res.ok){
+        log(`${res.status} ${label}`, 's-bad');
+        throw new Error(`HTTP ${res.status} for ${label}`);
+      }
+      log(`200 ${label}`, 's-ok');
+      return res;
+    }
+    throw new Error('Rate limited twice; try again in a minute.');
+  });
+  queue = job.catch(() => {});
+  return job;
+}
+
+/* =====================================================================
+   IndexedDB blob cache (for GTFS zips, which are too big for localStorage)
+   ===================================================================== */
+const idb = (() => {
+  let dbp;
+  const open = () => dbp ??= new Promise((res, rej) => {
+    const r = indexedDB.open('mytw', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  const tx = async (mode, fn) => {
+    try{
+      const db = await open();
+      return await new Promise((res, rej) => {
+        const t = db.transaction('kv', mode); const req = fn(t.objectStore('kv'));
+        t.oncomplete = () => res(req?.result); t.onerror = () => rej(t.error);
+      });
+    }catch{ return undefined; }
+  };
+  return {
+    get: k => tx('readonly', s => s.get(k)),
+    set: (k, v) => tx('readwrite', s => s.put(v, k)),
+    clear: () => tx('readwrite', s => s.clear()),
+  };
+})();
+
+async function cachedJSON(key, ttl, path, label, onWait){
+  const c = lsGet(key);
+  if (c && Date.now() - c.t < ttl){ log(`cache ${label} (${Math.round((Date.now()-c.t)/60000)} min old)`, 's-cache'); return c.v; }
+  const res = await apiFetch(path, {label, onWait});
+  const v = await res.json();
+  lsSet(key, {t: Date.now(), v});
+  return v;
+}
+
+/* =====================================================================
+   GTFS static
+   ===================================================================== */
+let map, layerRoute, layerVehicles;
+let gtfs = null;           // {agencyId, routes, stops:Map, trips, stopTimesLines, shapesLines}
+let selectedRoute = null;
+
+function parseCSV(text){
+  // Tiny CSV parser (handles quoted fields). Returns array of objects.
+  const rows = []; let row = [], f = '', q = false;
+  for (let i = 0; i < text.length; i++){
+    const c = text[i];
+    if (q){
+      if (c === '"'){ if (text[i+1] === '"'){ f += '"'; i++; } else q = false; }
+      else f += c;
+    } else if (c === '"') q = true;
+    else if (c === ','){ row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r'){
+      if (c === '\r' && text[i+1] === '\n') i++;
+      row.push(f); f = ''; if (row.length > 1 || row[0] !== '') rows.push(row); row = [];
+    } else f += c;
+  }
+  if (f !== '' || row.length){ row.push(f); rows.push(row); }
+  const head = (rows.shift() || []).map(h => h.replace(/^﻿/, '').trim());
+  return rows.map(r => Object.fromEntries(head.map((h, i) => [h, r[i]])));
+}
+
+// Big files are kept as raw lines and scanned on demand (stop_times can be 10s of MB).
+function linesWithHeader(text){
+  const lines = text.split(/\r?\n/);
+  const head = lines.shift().replace(/^﻿/, '').split(',').map(s => s.trim());
+  return {head, lines};
+}
+
+async function getStaticZip(ag){
+  const key = 'gtfs:' + ag.id;
+  const cached = await idb.get(key);
+  if (cached && Date.now() - cached.t < TTL.gtfsStatic){
+    log(`cache GTFS ${ag.id} (${Math.round((Date.now()-cached.t)/3600000)} h old)`, 's-cache');
+    return cached.blob;
+  }
+  // If we already learnt the S3 URL behind the API redirect, fetch it directly —
+  // S3 is not rate-limited, so this costs no API budget.
+  const s3 = (lsGet('s3urls') || {})[ag.id];
+  let blob;
+  if (s3){
+    try{
+      const r = await fetch(s3);
+      if (r.ok){ blob = await r.blob(); log(`200 S3 direct ${ag.id} (no API budget used)`, 's-ok'); }
+    }catch{}
+  }
+  if (!blob){
+    const res = await apiFetch('/gtfs-static/' + ag.stat, {label:'gtfs-static ' + ag.id,
+      onWait: s => $('transitStatus').textContent = `Waiting ${s} s for API budget…`});
+    if (res.url && !res.url.startsWith(API)){
+      const m = lsGet('s3urls') || {}; m[ag.id] = res.url; lsSet('s3urls', m);
+    }
+    blob = await res.blob();
+  }
+  await idb.set(key, {t: Date.now(), blob});
+  return blob;
+}
+
+async function loadStatic(){
+  const ag = AGENCIES.find(a => a.id === $('agency').value);
+  $('loadStatic').disabled = true;
+  $('transitStatus').textContent = 'Downloading GTFS…';
+  try{
+    const blob = await getStaticZip(ag);
+    $('transitStatus').textContent = `Unzipping ${(blob.size/1e6).toFixed(1)} MB…`;
+    const zip = await JSZip.loadAsync(blob);
+    const read = async n => zip.file(n) ? zip.file(n).async('string') : '';
+    const [routesT, stopsT, tripsT, stopTimesT, shapesT] =
+      await Promise.all(['routes.txt','stops.txt','trips.txt','stop_times.txt','shapes.txt'].map(read));
+    const stops = new Map(parseCSV(stopsT).map(s => [s.stop_id, s]));
+    const trips = parseCSV(tripsT);
+    const tripCount = {};
+    trips.forEach(t => tripCount[t.route_id] = (tripCount[t.route_id] || 0) + 1);
+    const routes = parseCSV(routesT).map(r => ({...r, trips: tripCount[r.route_id] || 0}))
+      .sort((a,b) => (a.route_short_name||a.route_id).localeCompare(b.route_short_name||b.route_id, undefined, {numeric:true}));
+    gtfs = {agencyId: ag.id, routes, stops, trips,
+      stopTimes: linesWithHeader(stopTimesT),
+      shapes: shapesT ? linesWithHeader(shapesT) : null};
+    $('staticInfo').textContent = `${routes.length} routes · ${stops.size} stops`;
+    $('transitStatus').textContent = '';
+    renderRoutes();
+    map.setView(ag.center, 12);
+  }catch(e){
+    $('transitStatus').textContent = 'Error: ' + e.message;
+  }finally{ $('loadStatic').disabled = false; }
+}
+
+function renderRoutes(){
+  if (!gtfs) return;
+  const q = $('routeFilter').value.trim().toLowerCase();
+  const el = $('routes'); el.innerHTML = '';
+  gtfs.routes.filter(r => !q || `${r.route_id} ${r.route_short_name} ${r.route_long_name}`.toLowerCase().includes(q))
+    .slice(0, 300).forEach(r => {
+      const d = document.createElement('div');
+      d.className = 'item' + (selectedRoute?.route_id === r.route_id ? ' sel' : '');
+      const short = r.route_short_name || r.route_id;
+      const long = r.route_long_name && r.route_long_name !== short ? r.route_long_name : '';
+      d.innerHTML = `<b>${esc(short)}</b> ${esc(long)} <span class="chip">${r.trips} trips</span>`;
+      d.onclick = () => selectRoute(r);
+      el.appendChild(d);
+    });
+}
+
+function selectRoute(r){
+  selectedRoute = r;
+  renderRoutes();
+  const routeTrips = gtfs.trips.filter(t => t.route_id === r.route_id);
+  const tripIds = new Set(routeTrips.map(t => t.trip_id));
+
+  // One pass over stop_times, collecting rows only for this route's trips.
+  const {head, lines} = gtfs.stopTimes;
+  const iTrip = head.indexOf('trip_id'), iStop = head.indexOf('stop_id'),
+        iSeq = head.indexOf('stop_sequence'), iDep = head.indexOf('departure_time');
+  const byTrip = new Map();
+  for (const ln of lines){
+    if (!ln) continue;
+    const c = ln.split(',');
+    if (!tripIds.has(c[iTrip])) continue;
+    if (!byTrip.has(c[iTrip])) byTrip.set(c[iTrip], []);
+    byTrip.get(c[iTrip]).push({stop: c[iStop], seq: +c[iSeq], dep: c[iDep]});
+  }
+  // Representative trip per direction = the one with most stops.
+  const best = {};
+  for (const t of routeTrips){
+    const st = byTrip.get(t.trip_id); if (!st) continue;
+    const dir = t.direction_id || '0';
+    if (!best[dir] || st.length > best[dir].st.length) best[dir] = {trip: t, st};
+  }
+  layerRoute.clearLayers();
+  const bounds = [];
+  const colors = ['#0b6bcb', '#c2410c'];
+  let html = '';
+  Object.entries(best).forEach(([dir, {trip, st}], k) => {
+    st.sort((a,b) => a.seq - b.seq);
+    const color = colors[k % 2];
+    // Shape polyline if available, else connect stops.
+    let path = [];
+    if (gtfs.shapes && trip.shape_id){
+      const h = gtfs.shapes.head, iId = h.indexOf('shape_id'), iLa = h.indexOf('shape_pt_lat'),
+            iLo = h.indexOf('shape_pt_lon'), iSq = h.indexOf('shape_pt_sequence');
+      const pts = [];
+      for (const ln of gtfs.shapes.lines){
+        if (!ln.startsWith(trip.shape_id + ',') && !ln.startsWith('"' + trip.shape_id)) continue;
+        const c = ln.split(','); if (c[iId].replace(/"/g,'') !== trip.shape_id) continue;
+        pts.push([+c[iSq], +c[iLa], +c[iLo]]);
+      }
+      path = pts.sort((a,b) => a[0]-b[0]).map(p => [p[1], p[2]]);
+    }
+    const stopPts = st.map(s => gtfs.stops.get(s.stop)).filter(Boolean).map(s => [+s.stop_lat, +s.stop_lon]);
+    if (!path.length) path = stopPts;
+    L.polyline(path, {color, weight: 4, opacity: .8}).addTo(layerRoute);
+    st.forEach(s => {
+      const sp = gtfs.stops.get(s.stop); if (!sp) return;
+      const ll = [+sp.stop_lat, +sp.stop_lon]; bounds.push(ll);
+      L.circleMarker(ll, {radius: 4, color, fillColor: '#fff', fillOpacity: 1, weight: 2})
+        .bindTooltip(`${esc(sp.stop_name)}<br><span class="small">${esc(s.stop)}</span>`).addTo(layerRoute);
+    });
+    html += `<div style="margin-bottom:6px"><span class="chip" style="color:${color}">Direction ${esc(dir)}</span> ${esc(trip.trip_headsign || '')} — ${st.length} stops, sample trip ${esc(trip.trip_id)}</div>`;
+    html += '<div>' + st.map(s => `${esc(gtfs.stops.get(s.stop)?.stop_name || s.stop)} <span class="small">${esc((s.dep||'').slice(0,5))}</span>`).join(' → ') + '</div>';
+  });
+  if (!Object.keys(best).length) html = 'No stop_times found for this route (some trips are removed upstream).';
+  $('stopsTitle').textContent = `Stops — ${r.route_short_name || r.route_id}`;
+  $('stops').innerHTML = html;
+  if (bounds.length) map.fitBounds(bounds, {padding: [20, 20]});
+}
+
+/* =====================================================================
+   GTFS realtime — minimal protobuf decoder for VehiclePosition
+   (FeedMessage.entity[2] -> FeedEntity.vehicle[4] -> VehiclePosition)
+   ===================================================================== */
+function pbReader(buf){
+  let p = 0; const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const varint = () => { let r = 0, m = 1, b; do { b = buf[p++]; r += (b & 0x7f) * m; m *= 128; } while (b & 0x80); return r; };
+  return {
+    eof: () => p >= buf.length,
+    tag(){ const t = varint(); return [Math.floor(t / 8), t & 7]; },
+    varint,
+    float(){ const v = dv.getFloat32(p, true); p += 4; return v; },
+    double(){ const v = dv.getFloat64(p, true); p += 8; return v; },
+    bytes(){ const n = varint(); const b = buf.subarray(p, p + n); p += n; return b; },
+    skip(w){ if (w === 0) varint(); else if (w === 1) p += 8; else if (w === 2) { const n = varint(); p += n; } else if (w === 5) p += 4; else throw new Error('bad wire type ' + w); }
+  };
+}
+const td = new TextDecoder();
+function decodeMsg(buf, fields){
+  const r = pbReader(buf), out = {};
+  while (!r.eof()){
+    const [f, w] = r.tag(); const spec = fields[f];
+    if (!spec){ r.skip(w); continue; }
+    const [name, type, sub] = spec;
+    let v;
+    if (type === 'str') v = td.decode(r.bytes());
+    else if (type === 'msg') v = decodeMsg(r.bytes(), sub);
+    else if (type === 'float') v = w === 5 ? r.float() : r.double();
+    else if (type === 'varint') v = r.varint();
+    else { r.skip(w); continue; }
+    if (spec[3] === 'rep') (out[name] ??= []).push(v); else out[name] = v;
+  }
+  return out;
+}
+const PB = {};
+PB.Trip = {1:['trip_id','str'], 2:['start_time','str'], 3:['start_date','str'], 5:['route_id','str'], 6:['direction_id','varint']};
+PB.Pos = {1:['lat','float'], 2:['lon','float'], 3:['bearing','float'], 5:['speed','float']};
+PB.Veh = {1:['id','str'], 2:['label','str'], 3:['plate','str']};
+PB.VP  = {1:['trip','msg',PB.Trip], 2:['position','msg',PB.Pos], 5:['timestamp','varint'], 8:['vehicle','msg',PB.Veh]};
+PB.Ent = {1:['id','str'], 4:['vehicle','msg',PB.VP]};
+PB.Hdr = {1:['version','str'], 3:['timestamp','varint']};
+PB.Feed = {1:['header','msg',PB.Hdr], 2:['entity','msg',PB.Ent,'rep']};
+
+let lastRt = {};
+async function loadRealtime(){
+  const ag = AGENCIES.find(a => a.id === $('agency').value);
+  if (!ag.rt){ $('rtStatus').textContent = `${ag.name} has no stable realtime feed yet.`; return; }
+  const c = lastRt[ag.id];
+  let feed;
+  if (c && Date.now() - c.t < TTL.vehicles){
+    log(`cache vehicles ${ag.id} (${Math.round((Date.now()-c.t)/1000)} s old)`, 's-cache');
+    feed = c.feed;
+  } else {
+    $('loadRt').disabled = true;
+    $('rtStatus').textContent = 'Fetching…';
+    try{
+      const res = await apiFetch('/gtfs-realtime/vehicle-position/' + ag.rt, {label:'vehicles ' + ag.id,
+        onWait: s => $('rtStatus').textContent = `Waiting ${s} s for API budget…`});
+      feed = decodeMsg(new Uint8Array(await res.arrayBuffer()), PB.Feed);
+      lastRt[ag.id] = {t: Date.now(), feed};
+    }catch(e){ $('rtStatus').textContent = 'Error: ' + e.message; return; }
+    finally{ $('loadRt').disabled = false; }
+  }
+  layerVehicles.clearLayers();
+  const only = $('rtOnlyRoute').checked && selectedRoute;
+  // Realtime trip_ids may lack the static service-id prefix (e.g. "weekday_"), so index both forms.
+  const tripRoute = new Map();
+  (gtfs?.agencyId === ag.id ? gtfs.trips : []).forEach(t => {
+    tripRoute.set(t.trip_id, t.route_id);
+    tripRoute.set(t.trip_id.replace(/^[A-Za-z]+_/, ''), t.route_id);
+  });
+  let n = 0, total = 0;
+  for (const e of feed.entity || []){
+    const v = e.vehicle; if (!v?.position) continue; total++;
+    const routeId = v.trip?.route_id || tripRoute.get(v.trip?.trip_id) || '';
+    if (only && routeId !== selectedRoute.route_id) continue;
+    n++;
+    const age = v.timestamp ? Math.round(Date.now()/1000 - v.timestamp) : null;
+    L.circleMarker([v.position.lat, v.position.lon], {radius: 6, color: '#fff', weight: 1.5, fillColor: '#16a34a', fillOpacity: .95})
+      .bindTooltip(`<b>${esc(v.vehicle?.plate || v.vehicle?.label || v.vehicle?.id || e.id)}</b><br>route ${esc(routeId || '?')}`
+        + (v.position.speed != null ? `<br>${(v.position.speed * 3.6).toFixed(0)} km/h` : '')
+        + (age != null ? `<br>${age}s ago` : ''))
+      .addTo(layerVehicles);
+  }
+  const ts = feed.header?.timestamp ? new Date(feed.header.timestamp * 1000).toLocaleTimeString() : '—';
+  $('rtStatus').textContent = `${n} shown / ${total} vehicles · feed time ${ts}`;
+}
+
+let rtTimer = null;
+function updateAuto(){
+  clearInterval(rtTimer); rtTimer = null;
+  if ($('rtAuto').checked){
+    loadRealtime();
+    rtTimer = setInterval(() => { if (!document.hidden) loadRealtime(); }, +$('rtEvery').value * 1000);
+  }
+}
+
+/* =====================================================================
+   Weather
+   One request fetches the whole 7-day forecast for every location;
+   everything after that is filtered locally from the cache.
+   ===================================================================== */
+const BM_EN = [
+  [/ribut petir/gi, 'Thunderstorms'], [/tiada hujan/gi, 'No rain'], [/hujan/gi, 'Rain'],
+  [/berjerebu/gi, 'Hazy'], [/berangin/gi, 'Windy'], [/cerah/gi, 'Fair'], [/mendung/gi, 'Cloudy'],
+  [/di kebanyakan tempat/gi, 'in most places'], [/di beberapa tempat/gi, 'in a few places'],
+  [/di satu dua tempat/gi, 'in isolated places'], [/di kawasan pedalaman/gi, 'inland'],
+  [/di kawasan pantai/gi, 'along the coast'], [/sepanjang hari/gi, 'all day'],
+  [/\bpagi\b/gi, 'morning'], [/\bpetang\b/gi, 'afternoon'], [/\bmalam\b/gi, 'night'], [/\bdan\b/gi, 'and'],
+  [/\btempat\b/gi, 'places'],
+];
+const tr = s => $('wxEn').checked ? BM_EN.reduce((a, [re, en]) => a.replace(re, en), s || '') : (s || '');
+const LOC_TYPE = {St:'State', Ds:'District', Tn:'Town', Rc:'Recreation', Dv:'Division'};
+
+async function getAllForecasts(){
+  return cachedJSON('wx.all', TTL.forecast, '/weather/forecast/', 'weather forecast (all)',
+    s => $('wxStatus').textContent = `Waiting ${s} s for API budget…`);
+}
+function fillWxList(all){
+  const seen = new Map();
+  all.forEach(r => seen.set(r.location.location_id, r.location.location_name));
+  $('wxList').innerHTML = [...seen].sort((a,b) => a[1].localeCompare(b[1]))
+    .map(([id, n]) => `<option value="${esc(n)}">${esc(LOC_TYPE[id.slice(0,2)] || id)}</option>`).join('');
+}
+async function loadWeather(){
+  $('loadWx').disabled = true; $('wxStatus').textContent = 'Loading…';
+  try{
+    const all = await getAllForecasts();
+    fillWxList(all);
+    const q = $('wxSearch').value.trim().toLowerCase();
+    if (!q){ $('wxStatus').textContent = `${new Set(all.map(r=>r.location.location_id)).size} locations loaded — type one.`; return; }
+    // Prefer exact name, then Town > District > State among partial matches.
+    const rank = id => ({Tn:0, Ds:1, St:2, Dv:3, Rc:4})[id.slice(0,2)] ?? 5;
+    const matches = all.filter(r => r.location.location_name.toLowerCase().includes(q));
+    if (!matches.length){ $('forecast').innerHTML = ''; $('wxStatus').textContent = 'No location matches.'; return; }
+    matches.sort((a,b) => (b.location.location_name.toLowerCase() === q) - (a.location.location_name.toLowerCase() === q) || rank(a.location.location_id) - rank(b.location.location_id));
+    const loc = matches[0].location;
+    const days = all.filter(r => r.location.location_id === loc.location_id).sort((a,b) => a.date.localeCompare(b.date));
+    $('forecast').innerHTML = `<div style="margin-bottom:4px"><b>${esc(loc.location_name)}</b> <span class="chip">${esc(LOC_TYPE[loc.location_id.slice(0,2)] || '')} ${esc(loc.location_id)}</span></div>` +
+      days.map(d => {
+        const dt = new Date(d.date + 'T00:00:00');
+        return `<div class="day">
+          <div><b>${dt.toLocaleDateString(undefined,{weekday:'short'})}</b><div class="small">${dt.toLocaleDateString(undefined,{day:'numeric',month:'short'})}</div></div>
+          <div>${esc(tr(d.summary_forecast))}<div class="small">${esc(tr(d.summary_when))}</div>
+            <div class="small" title="morning / afternoon / night">☀ ${esc(tr(d.morning_forecast))} · ◐ ${esc(tr(d.afternoon_forecast))} · ☾ ${esc(tr(d.night_forecast))}</div></div>
+          <div class="temp">${d.min_temp}–${d.max_temp}°C</div></div>`;
+      }).join('');
+    const c = lsGet('wx.all');
+    $('wxStatus').textContent = `Cached ${Math.round((Date.now() - c.t)/60000)} min ago · source: MET Malaysia via data.gov.my`;
+  }catch(e){ $('wxStatus').textContent = 'Error: ' + e.message; }
+  finally{ $('loadWx').disabled = false; }
+}
+
+async function loadWarnings(){
+  $('loadWarn').disabled = true;
+  try{
+    const w = await cachedJSON('wx.warn', TTL.warnings, '/weather/warning/?limit=20&sort=-warning_issue__issued', 'weather warnings',
+      s => $('warnings').textContent = `Waiting ${s} s for API budget…`);
+    const now = Date.now();
+    const active = w.filter(x => !x.valid_to || new Date(x.valid_to).getTime() > now);
+    $('warnings').innerHTML = active.length
+      ? active.map(x => `<div class="warnbox"><b>${esc(x.heading_en || x.warning_issue?.title_en)}</b>
+          ${x.valid_from ? `<div class="small">${esc(x.valid_from.replace('T',' '))} → ${esc((x.valid_to || 'until further notice').replace('T',' '))}</div>` : ''}<div>${esc(x.text_en)}</div></div>`).join('')
+      : `<div class="small">No active warnings (${w.length} recent ones have expired).</div>`;
+  }catch(e){ $('warnings').textContent = 'Error: ' + e.message; }
+  finally{ $('loadWarn').disabled = false; }
+}
+
+/* =====================================================================
+   Wire up
+   ===================================================================== */
+map = L.map('map').setView([3.14, 101.69], 11);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom: 19, attribution: '&copy; OpenStreetMap contributors'}).addTo(map);
+layerRoute = L.layerGroup().addTo(map);
+layerVehicles = L.layerGroup().addTo(map);
+
+$('agency').innerHTML = AGENCIES.map(a => `<option value="${a.id}">${esc(a.name)}${a.rt ? '' : ' (no live feed)'}</option>`).join('');
+$('agency').value = lsGet('agency') || 'mybas-ipoh';
+$('wxSearch').value = AGENCIES.find(a => a.id === $('agency').value)?.wx || '';
+$('agency').onchange = () => {
+  const ag = AGENCIES.find(a => a.id === $('agency').value);
+  lsSet('agency', ag.id);
+  gtfs = null; selectedRoute = null; layerRoute.clearLayers(); layerVehicles.clearLayers();
+  $('routes').innerHTML = ''; $('staticInfo').textContent = ''; $('stops').textContent = 'Pick a route to see its stops.';
+  $('wxSearch').value = ag.wx; map.setView(ag.center, 12);
+  $('rtAuto').checked = false; updateAuto();
+};
+$('loadStatic').onclick = loadStatic;
+$('routeFilter').oninput = renderRoutes;
+$('loadRt').onclick = loadRealtime;
+$('rtOnlyRoute').onchange = () => { if (Object.keys(lastRt).length) loadRealtime(); };
+$('rtAuto').onchange = updateAuto;
+$('rtEvery').onchange = updateAuto;
+$('loadWx').onclick = loadWeather;
+$('wxSearch').onkeydown = e => { if (e.key === 'Enter') loadWeather(); };
+$('wxEn').onchange = () => { if ($('forecast').innerHTML) loadWeather(); };
+$('loadWarn').onclick = loadWarnings;
+$('clearCache').onclick = async () => {
+  ['wx.all','wx.warn','s3urls'].forEach(k => { try{ localStorage.removeItem(k); }catch{} });
+  await idb.clear(); lastRt = {}; log('cache cleared (rate-limit history kept)', 's-cache');
+};
+renderBudget();
+log('ready — nothing is fetched until you click a button');
+</script>
+</body>
+</html>

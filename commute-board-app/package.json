@@ -1,0 +1,20 @@
+{
+  "name": "commute-board-app",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "sync": "node scripts/sync-web.mjs && npx cap sync android",
+    "build:apk": "npm run sync && cd android && gradlew.bat assembleDebug"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "Commute Board: Malaysian transit and weather, as an Android app",
+  "dependencies": {
+    "@capacitor/android": "^8.6.0",
+    "@capacitor/core": "^8.6.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.6.0"
+  }
+}

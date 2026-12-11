@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Commute Board</string>
+    <string name="title_activity_main">Commute Board</string>
+    <string name="package_name">my.commuteboard.app</string>
+    <string name="custom_url_scheme">my.commuteboard.app</string>
+</resources>
